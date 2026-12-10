@@ -1,0 +1,28 @@
+# Build and output artifacts
+bin/
+obj/
+publish/
+publish_framework_dependent/
+*.exe
+*.zip
+
+# Visual Studio & IDEs
+.vs/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+
+# JetBrains Rider / ReSharper
+_ReSharper*/
+*.DotSettings.user
+
+# OS generated files
+Thumbs.db
+ehthumbs.db
+Desktop.ini
+$RECYCLE.BIN/
+.DS_Store
+
+# Logs
+*.log
