@@ -11,14 +11,13 @@ namespace MusorDropHelper;
 
 internal sealed class MusorDropFeedService : IDisposable
 {
-    private const string TargetSiteUrl = "https://musor.best";
-    private const string WebSocketUrl = "wss://musor.best/ws/";
     private const string BrowserUserAgent = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     private readonly Action<DropItem> _onDrop;
     private readonly Action<string> _onStatus;
     private readonly Action<string> _onLog;
 
+    private AppConfig _config;
     private Control? _parentControl;
     private WebView2? _webView;
     private Panel? _challengeBannerPanel;
@@ -29,15 +28,43 @@ internal sealed class MusorDropFeedService : IDisposable
     private bool _isChallengeActive;
     private bool _isWsOpen;
     private int _retryCount;
+    private string _activeWsUrl = "";
+    private string _lastLoggedRedirect = "";
+    private DateTime _lastErrorLogUtc = DateTime.MinValue;
 
     private System.Windows.Forms.Timer? _watchdogTimer;
     private System.Windows.Forms.Timer? _challengeCheckTimer;
 
-    public MusorDropFeedService(Action<DropItem> onDrop, Action<string> onStatus, Action<string> onLog)
+    public MusorDropFeedService(AppConfig config, Action<DropItem> onDrop, Action<string> onStatus, Action<string> onLog)
     {
+        _config = config;
         _onDrop = onDrop;
         _onStatus = onStatus;
         _onLog = onLog;
+    }
+
+    public void ApplyConfig(AppConfig newConfig)
+    {
+        _config = newConfig;
+        _retryCount = 0;
+        _isWsOpen = false;
+        _activeWsUrl = "";
+        _lastLoggedRedirect = "";
+
+        if (_isDisposed || _webView?.CoreWebView2 == null)
+            return;
+
+        _onLog($"Смена домена → {_config.NormalizedDomain} ({_config.PageUrl})");
+        _onStatus($"Переключение: {_config.NormalizedDomain}…");
+
+        try
+        {
+            _webView.CoreWebView2.ExecuteScriptAsync(
+                "try{window.__mdhStopping=true;if(window.__mdhTimer){clearTimeout(window.__mdhTimer);window.__mdhTimer=null;}if(window.__mdhWs){window.__mdhWs.close();window.__mdhWs=null;}}catch(e){}");
+        }
+        catch { }
+
+        NavigateToTarget();
     }
 
     public void Initialize(Control parent)
@@ -123,13 +150,31 @@ internal sealed class MusorDropFeedService : IDisposable
             core.Settings.UserAgent = BrowserUserAgent;
             core.Settings.IsWebMessageEnabled = true;
 
-            core.AddWebResourceRequestedFilter("*://musor.best/*", CoreWebView2WebResourceContext.All);
-            core.AddWebResourceRequestedFilter("*://*.ddos-guard.net/*", CoreWebView2WebResourceContext.All);
+            core.AddWebResourceRequestedFilter("*://*/*", CoreWebView2WebResourceContext.All);
 
             core.WebResourceRequested += (s, e) =>
             {
                 try
                 {
+                    if (!Uri.TryCreate(e.Request.Uri, UriKind.Absolute, out var uri))
+                        return;
+
+                    var host = uri.Host.ToLowerInvariant();
+                    var cfgHost = _config.NormalizedDomain.Split(':')[0];
+                    var currentHost = "";
+                    if (_webView?.CoreWebView2 != null && Uri.TryCreate(_webView.CoreWebView2.Source, UriKind.Absolute, out var srcUri))
+                        currentHost = srcUri.Host.ToLowerInvariant();
+
+                    bool shouldAttach =
+                        host == cfgHost ||
+                        host.EndsWith("." + cfgHost, StringComparison.Ordinal) ||
+                        (!string.IsNullOrEmpty(currentHost) && (host == currentHost || host.EndsWith("." + currentHost, StringComparison.Ordinal))) ||
+                        host.EndsWith(".ddos-guard.net", StringComparison.Ordinal) ||
+                        host == "ddos-guard.net";
+
+                    if (!shouldAttach)
+                        return;
+
                     var req = e.Request;
                     req.Headers.SetHeader("Accept-Language", "ru-RU,ru;q=0.9,en-US;q=0.8,en;q=0.7");
                     req.Headers.SetHeader("sec-ch-ua", "\"Google Chrome\";v=\"131\", \"Chromium\";v=\"131\", \"Not_A Brand\";v=\"24\"");
@@ -167,7 +212,7 @@ internal sealed class MusorDropFeedService : IDisposable
             _challengeCheckTimer.Start();
 
             ShowChallengeScreen("Проверка браузера… Если вылезет капча — пройди её здесь.");
-            NavigateToMusorBest();
+            NavigateToTarget();
         }
         catch (Exception ex)
         {
@@ -269,7 +314,7 @@ internal sealed class MusorDropFeedService : IDisposable
         }
     }
 
-    private void NavigateToMusorBest()
+    private void NavigateToTarget()
     {
         if (_webView?.CoreWebView2 == null || _isDisposed)
             return;
@@ -278,16 +323,16 @@ internal sealed class MusorDropFeedService : IDisposable
         _isWsOpen = false;
 
         if (!_isChallengeActive)
-            ShowChallengeScreen("Загрузка musor.best…");
+            ShowChallengeScreen($"Загрузка {_config.NormalizedDomain}…");
 
         if (_retryCount > 1)
             _onStatus($"Отпечаток: retry #{_retryCount}…");
         else
-            _onStatus("Отпечаток: musor.best…");
+            _onStatus($"Отпечаток: {_config.NormalizedDomain}…");
 
         try
         {
-            _webView.CoreWebView2.Navigate(TargetSiteUrl + "/");
+            _webView.CoreWebView2.Navigate(_config.PageUrl);
         }
         catch (Exception ex)
         {
@@ -303,11 +348,13 @@ internal sealed class MusorDropFeedService : IDisposable
 
         if (!e.IsSuccess)
         {
-            _onLog($"Nav fail status={e.HttpStatusCode}");
-            ShowChallengeScreen($"Ошибка загрузки ({e.HttpStatusCode}). Обновится само…");
+            _onLog($"Nav fail status={e.HttpStatusCode} ({e.WebErrorStatus}) — {_config.PageUrl}");
+            ShowChallengeScreen($"Ошибка загрузки ({e.HttpStatusCode}). Проверь домен или нажми «Домен» вверху.");
             ScheduleRetry(4000);
             return;
         }
+
+        LogIfRedirected();
 
         await Task.Delay(900);
         if (_isDisposed || _webView?.CoreWebView2 == null)
@@ -328,6 +375,23 @@ internal sealed class MusorDropFeedService : IDisposable
         {
             _onLog("Inject error: " + ex.Message);
             ScheduleRetry(4000);
+        }
+    }
+
+    private void LogIfRedirected()
+    {
+        if (_webView?.CoreWebView2 == null)
+            return;
+
+        if (!Uri.TryCreate(_webView.CoreWebView2.Source, UriKind.Absolute, out var srcUri))
+            return;
+
+        var srcHost = srcUri.Host.ToLowerInvariant();
+        var cfgHost = _config.NormalizedDomain.Split(':')[0];
+        if (!string.IsNullOrEmpty(srcHost) && srcHost != cfgHost && _lastLoggedRedirect != srcHost)
+        {
+            _lastLoggedRedirect = srcHost;
+            _onLog($"Редирект: {cfgHost} → {srcHost} (WS подключится к {srcHost})");
         }
     }
 
@@ -451,18 +515,36 @@ internal sealed class MusorDropFeedService : IDisposable
                 case "open":
                     _isWsOpen = true;
                     _retryCount = 0;
+                    _activeWsUrl = root.TryGetProperty("url", out var urlProp) ? (urlProp.GetString() ?? "") : _config.DefaultWebSocketUrl;
                     HideChallengeScreen();
                     _onStatus("WS live (Chromium)");
-                    _onLog("Подключено к wss://musor.best/ws/ [Chromium]");
+                    _onLog($"Подключено к {_activeWsUrl} [Chromium]");
                     break;
 
                 case "close":
                     _isWsOpen = false;
                     _onStatus("WS closed — reconnect…");
+                    if (root.TryGetProperty("code", out var codeProp) && (DateTime.UtcNow - _lastErrorLogUtc).TotalSeconds >= 5)
+                    {
+                        var code = codeProp.GetInt32();
+                        var reason = root.TryGetProperty("reason", out var reasonProp) ? (reasonProp.GetString() ?? "") : "";
+                        var wsUrl = root.TryGetProperty("url", out var cuProp) ? (cuProp.GetString() ?? "") : "";
+                        if (code is not (1000 or 1005))
+                        {
+                            _lastErrorLogUtc = DateTime.UtcNow;
+                            _onLog($"WS close code={code}{(string.IsNullOrEmpty(reason) ? "" : " reason=" + reason)} ({wsUrl})");
+                        }
+                    }
                     break;
 
                 case "error":
                     _onStatus("WS error — wait…");
+                    if ((DateTime.UtcNow - _lastErrorLogUtc).TotalSeconds >= 5)
+                    {
+                        _lastErrorLogUtc = DateTime.UtcNow;
+                        var wsUrl = root.TryGetProperty("url", out var euProp) ? (euProp.GetString() ?? "") : "";
+                        _onLog($"WS error ({wsUrl}) — проверь домен или нажми «Домен» вверху.");
+                    }
                     break;
 
                 case "challenge":
@@ -521,7 +603,7 @@ internal sealed class MusorDropFeedService : IDisposable
             timer.Dispose();
             if (!_isDisposed && !_isChallengeActive)
             {
-                NavigateToMusorBest();
+                NavigateToTarget();
             }
         };
         timer.Start();
@@ -550,12 +632,25 @@ internal sealed class MusorDropFeedService : IDisposable
         _challengeLabel = null;
     }
 
-    private static string GetInjectionScript()
+    private string GetInjectionScript()
     {
-        return @"(() => {
+        var explicitWs = JsonSerializer.Serialize(_config.WsUrl ?? "");
+        var wsPath = JsonSerializer.Serialize(_config.NormalizedWsPath);
+        return $$"""
+(() => {
   const post = (o) => { try { chrome.webview.postMessage(JSON.stringify(o)); } catch (e) {} };
+  window.__mdhStopping = false;
+  if (window.__mdhTimer) { try { clearTimeout(window.__mdhTimer); } catch (e) {} window.__mdhTimer = null; }
   if (window.__mdhWs) { try { window.__mdhWs.close(); } catch (e) {} window.__mdhWs = null; }
   window.__mdhState = 'boot';
+
+  const explicitWsUrl = {{explicitWs}};
+  const wsPath = {{wsPath}};
+  const resolveWsUrl = () => {
+    if (explicitWsUrl && explicitWsUrl.length > 0) return explicitWsUrl;
+    const proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
+    return proto + location.host + wsPath;
+  };
 
   const challengeLike = () => {
     const t = (document.title || '').toLowerCase();
@@ -565,45 +660,49 @@ internal sealed class MusorDropFeedService : IDisposable
       || low.includes('checking your browser') || low.includes('ddos-guard')
       || low.includes('could not verify') || low.includes('manual check')
       || low.includes('looks too much like a bot') || low.includes('complete the manual')
-      || !!document.querySelector('#ddg-iframe, iframe[src*=""ddos""], .ddos-guard, .cf-challenge, #challenge-form');
+      || !!document.querySelector('#ddg-iframe, iframe[src*="ddos"], .ddos-guard, .cf-challenge, #challenge-form');
   };
 
   const connect = () => {
+    if (window.__mdhStopping) return;
     if (window.__mdhState === 'open' || window.__mdhState === 'connecting') return;
-    if (challengeLike()) { post({ t: 'challenge' }); setTimeout(arm, 800); return; }
+    if (challengeLike()) { post({ t: 'challenge' }); window.__mdhTimer = setTimeout(arm, 800); return; }
     window.__mdhState = 'connecting';
+    const wsUrl = resolveWsUrl();
     try {
-      const ws = new WebSocket('wss://musor.best/ws/');
+      const ws = new WebSocket(wsUrl);
       window.__mdhWs = ws;
-      ws.onopen = () => { window.__mdhState = 'open'; post({ t: 'open' }); };
-      ws.onerror = () => { post({ t: 'error' }); };
-      ws.onclose = () => {
+      ws.onopen = () => { window.__mdhState = 'open'; post({ t: 'open', url: wsUrl }); };
+      ws.onerror = () => { post({ t: 'error', url: wsUrl }); };
+      ws.onclose = (ev) => {
         window.__mdhState = 'closed';
         window.__mdhWs = null;
-        post({ t: 'close' });
-        setTimeout(connect, 2200);
+        post({ t: 'close', url: wsUrl, code: ev ? ev.code : 0, reason: ev ? (ev.reason || '') : '' });
+        if (!window.__mdhStopping) window.__mdhTimer = setTimeout(connect, 2200);
       };
       ws.onmessage = (ev) => {
         try { post({ t: 'msg', d: typeof ev.data === 'string' ? ev.data : '' }); } catch (e) {}
       };
     } catch (e) {
       window.__mdhState = 'dead';
-      post({ t: 'log', m: 'WS create: ' + (e && e.message ? e.message : e) });
-      setTimeout(connect, 3000);
+      post({ t: 'log', m: 'WS create (' + wsUrl + '): ' + (e && e.message ? e.message : e) });
+      if (!window.__mdhStopping) window.__mdhTimer = setTimeout(connect, 3000);
     }
   };
 
   const arm = () => {
+    if (window.__mdhStopping) return;
     if (challengeLike()) {
       post({ t: 'challenge' });
-      setTimeout(arm, 800);
+      window.__mdhTimer = setTimeout(arm, 800);
       return;
     }
     connect();
   };
 
-  if (document.readyState === 'complete') setTimeout(arm, 400);
-  else window.addEventListener('load', () => setTimeout(arm, 400));
-})();";
+  if (document.readyState === 'complete') window.__mdhTimer = setTimeout(arm, 400);
+  else window.addEventListener('load', () => { window.__mdhTimer = setTimeout(arm, 400); });
+})();
+""";
     }
 }

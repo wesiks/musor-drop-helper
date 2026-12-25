@@ -12,16 +12,18 @@ internal static class Program
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
 
+        var config = AppConfig.Load();
         var statsTracker = new DropStatsTracker();
-        var mainForm = new MainForm(statsTracker);
-        var feedService = new MusorDropFeedService(mainForm.OnDrop, mainForm.SetStatus, mainForm.Log);
+        var mainForm = new MainForm(statsTracker, config);
+        var feedService = new MusorDropFeedService(config, mainForm.OnDrop, mainForm.SetStatus, mainForm.Log);
 
+        mainForm.BindFeedService(feedService);
         mainForm.Shown += (sender, e) =>
         {
             feedService.Initialize(mainForm);
         };
 
-        mainForm.Log("MUSOR DROP HELPER v2 · Chromium WS → SCORE.");
+        mainForm.Log($"MUSOR DROP HELPER v2.1 · Chromium WS {config.NormalizedDomain} → SCORE.");
 
         try
         {

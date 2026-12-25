@@ -22,6 +22,8 @@ internal sealed class MainForm : Form
     private static extern nint SendMessage(nint hWnd, int msg, nint wParam, nint lParam);
 
     private readonly DropStatsTracker _statsTracker;
+    private AppConfig _config;
+    private MusorDropFeedService? _feedService;
     private readonly ConcurrentQueue<(string kind, object payload)> _messageQueue = new();
     private readonly ConcurrentDictionary<string, Image> _imageCache = new();
     private readonly LinkedList<DropItem> _recentDrops = new();
@@ -37,6 +39,7 @@ internal sealed class MainForm : Form
     private readonly Label _lblSlots;
     private readonly RichTextBox _rtbActivity;
     private readonly Label _lblStatus;
+    private readonly Button _btnDomain;
     private readonly Panel _pnlStatus;
     private readonly Label _lblScoreNumber;
     private readonly Label _lblScoreLevel;
@@ -48,10 +51,11 @@ internal sealed class MainForm : Form
     private readonly System.Windows.Forms.Timer _queueDrainTimer;
     private readonly System.Windows.Forms.Timer _statsRefreshTimer;
 
-    public MainForm(DropStatsTracker statsTracker)
+    public MainForm(DropStatsTracker statsTracker, AppConfig config)
     {
         DoubleBuffered = true;
         _statsTracker = statsTracker;
+        _config = config;
 
         Text = "Musor Drop Helper v2";
         BackColor = Theme.Background;
@@ -84,7 +88,24 @@ internal sealed class MainForm : Form
             Location = new Point(22, 8)
         };
 
+        _btnDomain = new Button
+        {
+            Text = $"Домен: {_config.NormalizedDomain}",
+            AutoSize = true,
+            Height = 24,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Theme.SurfaceLight,
+            ForeColor = Theme.TextPrimary,
+            Font = Theme.GetFont(8.5f, FontStyle.Bold),
+            Padding = new Padding(8, 0, 8, 0),
+            Cursor = Cursors.Hand
+        };
+        _btnDomain.FlatAppearance.BorderColor = Theme.Border;
+        _btnDomain.FlatAppearance.BorderSize = 1;
+        _btnDomain.Click += (s, e) => OpenDomainDialog();
+
         _pnlStatus.Controls.Add(_lblStatus);
+        _pnlStatus.Controls.Add(_btnDomain);
         _pnlStatus.Resize += (s, e) => PositionStatusLabels();
 
         var tiersBar = new FlowLayoutPanel
@@ -195,7 +216,7 @@ internal sealed class MainForm : Form
 
         _lblScoreDesc = new Label
         {
-            Text = "Ждём ленту musor.best…",
+            Text = $"Ждём ленту {_config.NormalizedDomain}…",
             ForeColor = Theme.TextSecondary,
             Font = Theme.GetFont(10f),
             AutoSize = false,
@@ -388,11 +409,37 @@ internal sealed class MainForm : Form
         catch { }
     }
 
+    public void BindFeedService(MusorDropFeedService feedService)
+    {
+        _feedService = feedService;
+    }
+
+    private void OpenDomainDialog()
+    {
+        using var dialog = new DomainDialog(_config);
+        if (dialog.ShowDialog(this) != DialogResult.OK || dialog.ResultConfig == null)
+            return;
+
+        _config = dialog.ResultConfig;
+        string savedPath = _config.Save();
+        _btnDomain.Text = $"Домен: {_config.NormalizedDomain}";
+        if (_statsTracker.TotalDropsCount == 0)
+            _lblScoreDesc.Text = $"Ждём ленту {_config.NormalizedDomain}…";
+
+        PositionStatusLabels();
+        Log($"Конфиг сохранён: {savedPath}");
+        _feedService?.ApplyConfig(_config);
+    }
+
     private void PositionStatusLabels()
     {
-        if (_lblStatus != null)
+        if (_lblStatus != null && _btnDomain != null)
         {
             _lblStatus.Location = new Point(22, 8);
+            int btnX = _pnlStatus.ClientSize.Width - _btnDomain.Width - 22;
+            if (btnX < _lblStatus.Right + 16)
+                btnX = _lblStatus.Right + 16;
+            _btnDomain.Location = new Point(btnX, 6);
         }
     }
 

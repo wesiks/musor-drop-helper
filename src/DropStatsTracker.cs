@@ -168,7 +168,7 @@ internal sealed class DropStatsTracker
         var stats = GetWindowStats();
         if (stats["n"] < 5.0)
         {
-            return new ScoreRating("COLD", 48.0, "Мало данных", "Ждём ленту musor.best…");
+            return new ScoreRating("COLD", 48.0, "Мало данных", "Ждём ленту дропов…");
         }
 
         double score = 54.0;

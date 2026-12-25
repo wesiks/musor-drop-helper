@@ -1,13 +1,31 @@
-# MusorDropHelper v2.0
+# MusorDropHelper v2.1
 
-[![Release](https://img.shields.io/badge/release-v2.0.0-brightgreen.svg)](https://github.com/wesiks/musor-drop-helper/releases/latest)
+[![Release](https://img.shields.io/badge/release-v2.1.0-brightgreen.svg)](https://github.com/wesiks/musor-drop-helper/releases/latest)
 [![.NET](https://img.shields.io/badge/.NET-8.0--windows-blue.svg)](https://dotnet.microsoft.com/)
 [![Platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey.svg)]()
 [![License](https://img.shields.io/badge/license-MIT-green.svg)](LICENSE)
 
-**MusorDropHelper v2.0** — современное высокопроизводительное десктопное приложение для мониторинга, статистического анализа и математического скоринга ленты дропов в реальном времени с платформы `musor.best`.
+**MusorDropHelper v2.1** — современное высокопроизводительное десктопное приложение для мониторинга, статистического анализа и математического скоринга ленты дропов в реальном времени с платформы `musor.bar` (ранее `musor.best`).
 
 Приложение работает в фоновом режиме через изолированный движок Chromium (WebView2), перехватывает поток WebSocket и рассчитывает оптимальные моменты для открытия кейсов на основе фаз раздачи («суши», разогрев, всплески).
+
+---
+
+## Что нового в версии 2.1
+
+* **Обновлён домен по умолчанию**: `musor.best` → **`musor.bar`** (старый домен теперь делает `301`-редирект на `musor.bar`).
+* **Автоматическое определение WebSocket URL**: при будущих редиректах на новые зеркала WS-подключение автоматически строится от фактического `location.host`.
+* **Смена домена в 1 клик**: кнопка **«Домен: musor.bar»** в верхней статусной строке с сохранением в `config.json` и мгновенным переподключением без перезапуска.
+* **Ручная настройка через `config.json`** рядом с `MusorDropHelper.exe`:
+  ```json
+  {
+    "domain": "musor.bar",
+    "pagePath": "/",
+    "wsPath": "/ws/",
+    "wsUrl": ""
+  }
+  ```
+* **Улучшенное логирование**: вывод фактического WS-адреса, редиректов и кодов закрытия соединения.
 
 ---
 
@@ -58,10 +76,9 @@
 ## Установка и запуск
 
 1. Перейдите на страницу [Релизов (Releases)](https://github.com/wesiks/musor-drop-helper/releases).
-2. В последнем релизе **v2.0.0** скачайте:
-   - **`MusorDropHelper.exe`** — полностью автономный портативный файл (не требует установки .NET, всё включено).
-   - Либо **`MusorDropHelper-v2.0.0-win-x64.zip`** — архив с приложением.
-3. Запустите `MusorDropHelper.exe`.
+2. В последнем релизе **v2.1.0** скачайте:
+   - **`MusorDropHelper-v2.1.0-win-x64.zip`** — архив с приложением и `config.json`.
+   - Распакуйте и запустите `MusorDropHelper.exe`.
 
 > **Системные требования:** 
 > - ОС: Windows 10 / Windows 11 (64-bit).
